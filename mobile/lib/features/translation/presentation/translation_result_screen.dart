@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/services/api_service.dart';
+import '../../../core/services/history_service.dart';
+import '../../../core/services/settings_service.dart';
 import '../../../core/services/tts_service.dart';
 import '../../../core/theme/app_colors.dart';
 
@@ -17,8 +19,11 @@ class TranslationResultScreen extends StatefulWidget {
 class _TranslationResultScreenState extends State<TranslationResultScreen> {
   final _api = SentenceApi();
   final _tts = TtsService();
+  final _history = HistoryService();
+  final _settings = AppSettings();
   final _controller = TextEditingController();
   bool _loading = true;
+  bool _saved = false;
   String _source = '';
 
   @override
@@ -47,10 +52,37 @@ class _TranslationResultScreenState extends State<TranslationResultScreen> {
       _loading = false;
       _source = source;
     });
+    await _syncHistory();
+    if (await _settings.autoSpeak() && mounted) {
+      await _speak();
+    }
+  }
+
+  // First call saves a new history entry, later calls update it.
+  Future<void> _syncHistory() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || widget.words.isEmpty) return;
+    if (_saved) {
+      await _history.updateLatest(text);
+    } else {
+      await _history.add(HistoryEntry(
+        words: widget.words,
+        sentence: text,
+        time: DateTime.now(),
+      ));
+      _saved = true;
+    }
+  }
+
+  Future<void> _speak() async {
+    final rate = await _settings.speechRate();
+    await _tts.speak(_controller.text, rate: rate);
+    await _syncHistory();
   }
 
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _controller.text));
+    await _syncHistory();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Copied to clipboard')),
@@ -142,7 +174,7 @@ class _TranslationResultScreenState extends State<TranslationResultScreen> {
           ),
           const SizedBox(height: 24),
           ElevatedButton.icon(
-            onPressed: _loading ? null : () => _tts.speak(_controller.text),
+            onPressed: _loading ? null : _speak,
             icon: const Icon(Icons.volume_up_rounded, size: 28),
             label: const Text('Speak'),
           ),
