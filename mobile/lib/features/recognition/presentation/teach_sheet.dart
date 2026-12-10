@@ -4,8 +4,10 @@ import '../../../core/theme/app_colors.dart';
 import '../data/sign_store.dart';
 import '../domain/hand_features.dart';
 
-// Shown the first time, before you add your own words.
-const defaultWords = ['I', 'YOU', 'WANT', 'WATER', 'HELP'];
+final List<String> alphabet =
+    List.generate(26, (i) => String.fromCharCode(65 + i));
+
+const _burst = 5; // samples recorded per tap
 
 class TeachSheet extends StatefulWidget {
   const TeachSheet({super.key, required this.hands});
@@ -19,8 +21,8 @@ class TeachSheet extends StatefulWidget {
 class _TeachSheetState extends State<TeachSheet> {
   final _store = SignStore();
   Map<String, List<List<double>>> _data = {};
-  String? _busyWord;
-  String _message = 'Pick a word, tap Capture, then show the sign.';
+  String? _busy;
+  String _message = 'Tap a letter, then show its hand shape.';
 
   @override
   void initState() {
@@ -30,188 +32,117 @@ class _TeachSheetState extends State<TeachSheet> {
 
   Future<void> _load() async {
     final data = await _store.load();
-    if (data.isEmpty) {
-      for (final w in defaultWords) {
-        data[w] = [];
-      }
-    }
     if (mounted) setState(() => _data = data);
   }
 
-  Future<void> _capture(String word) async {
+  Future<void> _capture(String letter) async {
     setState(() {
-      _busyWord = word;
-      _message = 'Get ready... capturing $word in 2 seconds';
+      _busy = letter;
+      _message = 'Get ready... recording $letter in 1.5 seconds';
     });
-    await Future.delayed(const Duration(seconds: 2));
-    if (!mounted) return;
+    await Future.delayed(const Duration(milliseconds: 1500));
 
-    final hands = widget.hands.value;
-    String message;
-    if (hands.isEmpty) {
-      message = 'No hand visible. Try again.';
-    } else {
-      final features = handFeatures(hands.first.landmarks);
-      if (features.isEmpty) {
-        message = 'Could not read the hand. Try again.';
-      } else {
-        _data.putIfAbsent(word, () => []).add(features);
-        await _store.save(_data);
-        message = 'Saved a sample for $word.';
+    var saved = 0;
+    for (var i = 0; i < _burst; i++) {
+      final hands = widget.hands.value;
+      if (hands.isNotEmpty) {
+        final f = handFeatures(hands.first.landmarks);
+        if (f.isNotEmpty) {
+          _data.putIfAbsent(letter, () => []).add(f);
+          saved++;
+        }
       }
+      if (mounted) {
+        setState(() => _message = 'Recording $letter... $saved/$_burst');
+      }
+      await Future.delayed(const Duration(milliseconds: 500));
     }
+    await _store.save(_data);
     if (!mounted) return;
     setState(() {
-      _busyWord = null;
-      _message = message;
+      _busy = null;
+      _message = saved == 0
+          ? 'No hand seen. Keep your hand in view and try again.'
+          : 'Saved $saved samples for $letter.';
     });
   }
 
-  Future<void> _addWord() async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.card,
-        title: const Text('Add a word'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(
-            hintText: 'e.g. FOOD or THANK-YOU',
+  Future<void> _clearAll() async {
+    _data = {};
+    await _store.save(_data);
+    if (mounted) setState(() => _message = 'All samples deleted.');
+  }
+
+  Widget _tile(String letter) {
+    final count = _data[letter]?.length ?? 0;
+    final busy = _busy == letter;
+    final ready = count >= 5;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: _busy == null ? () => _capture(letter) : null,
+      child: Container(
+        decoration: BoxDecoration(
+          color: busy ? AppColors.primary : AppColors.background,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: ready
+                ? AppColors.primary
+                : AppColors.textSecondary.withValues(alpha: 0.4),
           ),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('Add'),
-          ),
-        ],
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              letter,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: busy ? AppColors.onPrimary : AppColors.text,
+              ),
+            ),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 12,
+                color: busy ? AppColors.onPrimary : AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
-    if (result == null || !mounted) return;
-
-    final word = result.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
-    final valid = RegExp(r"^[A-Z][A-Z' -]{0,29}$").hasMatch(word);
-    if (!valid) {
-      setState(() => _message =
-          'Use English letters only (spaces, hyphens and apostrophes are OK).');
-      return;
-    }
-    if (_data.containsKey(word)) {
-      setState(() => _message = '$word is already in the list.');
-      return;
-    }
-    _data[word] = [];
-    await _store.save(_data);
-    if (!mounted) return;
-    setState(() => _message = _data.length > 12
-        ? 'Added $word. More than about 12 words makes mistakes more likely.'
-        : 'Added $word. Now record a few samples.');
-  }
-
-  Future<void> _removeWord(String word) async {
-    _data.remove(word);
-    await _store.save(_data);
-    if (mounted) setState(() => _message = 'Removed $word.');
-  }
-
-  Future<void> _clearSamples() async {
-    for (final w in _data.keys) {
-      _data[w] = [];
-    }
-    await _store.save(_data);
-    if (mounted) setState(() => _message = 'All samples deleted. Words kept.');
   }
 
   @override
   Widget build(BuildContext context) {
-    final words = _data.keys.toList();
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Teach signs',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _busyWord == null ? _addWord : null,
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('Add word'),
-                ),
-              ],
+            const Text(
+              'Teach letters A-Z',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
             const Text(
-              'Record 5 or more samples per word. Move your hand slightly '
-              'between samples. Use still hand shapes that look different '
-              'from each other.',
-              style: TextStyle(color: AppColors.textSecondary),
+              'Tap a letter and hold its hand shape in view. It records 5 '
+              'samples, so move your hand slightly while it records. Tap again '
+              'for more (aim for 10 per letter). Use shapes that look '
+              'different from each other. Mint border = 5 or more samples.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 12),
             Flexible(
-              child: ListView(
+              child: GridView.count(
+                crossAxisCount: 5,
                 shrinkWrap: true,
-                children: [
-                  for (final word in words)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  word,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  '${_data[word]?.length ?? 0} samples',
-                                  style: const TextStyle(
-                                      color: AppColors.textSecondary),
-                                ),
-                              ],
-                            ),
-                          ),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              minimumSize: const Size(110, 48),
-                            ),
-                            onPressed: _busyWord == null
-                                ? () => _capture(word)
-                                : null,
-                            child: Text(
-                                _busyWord == word ? 'Wait...' : 'Capture'),
-                          ),
-                          IconButton(
-                            tooltip: 'Remove word',
-                            onPressed: _busyWord == null
-                                ? () => _removeWord(word)
-                                : null,
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                children: [for (final l in alphabet) _tile(l)],
               ),
             ),
             const SizedBox(height: 8),
@@ -219,7 +150,7 @@ class _TeachSheetState extends State<TeachSheet> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: _clearSamples,
+                onPressed: _busy == null ? _clearAll : null,
                 child: const Text('Delete all samples'),
               ),
             ),

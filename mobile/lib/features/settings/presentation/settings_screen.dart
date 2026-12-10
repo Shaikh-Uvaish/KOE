@@ -54,7 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style:
                         TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 SizedBox(height: 8),
-                Text('Input: Indian Sign Language (limited vocabulary)',
+                Text('Input: hand-shape letters A-Z that you teach',
                     style: TextStyle(color: AppColors.textSecondary)),
                 SizedBox(height: 4),
                 Text('Output: English only',

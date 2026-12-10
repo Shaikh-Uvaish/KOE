@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Saves recorded sign samples on the phone: word -> list of feature lists.
 class SignStore {
-  static const _key = 'sign_samples_v1';
+  static const _key = 'letter_samples_v1';
 
   Future<Map<String, List<List<double>>>> load() async {
     final prefs = await SharedPreferences.getInstance();
